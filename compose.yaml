@@ -1,0 +1,18 @@
+services:
+  camera:
+    build: .
+    image: unifi-usb
+    # Discovery uses multicast, and Protect identifies cameras by MAC address.
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      UNIFI_USB_PASSWORD: ${UNIFI_USB_PASSWORD:?set it in .env}
+    # All of /dev, so that a camera can be unplugged and plugged in again.
+    # The rules below limit access to cameras and sound devices.
+    volumes:
+      - /dev:/dev
+    device_cgroup_rules:
+      - "c 81:* rmw"
+      - "c 116:* rmw"
+    # Options go here; "docker compose run --rm camera -h" lists them.
+    # command: ["-size", "1920x1080", "-name", "Garage"]
