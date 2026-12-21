@@ -16,15 +16,7 @@ import (
 	"time"
 )
 
-const (
-	trackVideo = 0
-	trackAudio = 1
-
-	payloadVideo = 96
-	payloadAudio = 97
-
-	stallTimeout = 15 * time.Second
-)
+const stallTimeout = 15 * time.Second
 
 // Capture keeps ffmpeg running and feeds its output to the hub.
 type Capture struct {
@@ -108,7 +100,7 @@ func (c *Capture) runOnce(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		f, _ := chooseFormat(fs, w, h)
+		f := chooseFormat(fs, w, h)
 		w, h = f.Width, f.Height
 		log.Printf("using %s (%s), %s %dx%d", cam.Name, cam.Device, f.Name, w, h)
 		video = []string{"-thread_queue_size", "512", "-f", "v4l2", "-input_format", f.Name,
@@ -148,10 +140,11 @@ func (c *Capture) args(video, audio []string, w, h int) []string {
 		// players mistake for separate pictures. Two frame threads cost one frame of delay.
 		a = append(a, "-threads", "2", "-x264-params", "sliced-threads=0", "-preset", "veryfast", "-tune", "zerolatency", "-profile:v", "main", "-sc_threshold", "0")
 	}
-	a = append(a, "-b:v", kbps, "-maxrate", kbps, "-bufsize", kbps, "-g", fmt.Sprint(2*c.cfg.FPS), "-bf", "0",
+	a = append(a, "-b:v", kbps, "-maxrate", kbps, "-bufsize", kbps, "-g", fmt.Sprint(c.cfg.GOP()), "-bf", "0",
 		"-payload_type", fmt.Sprint(payloadVideo), "-rtpflags", "skip_rtcp", "-f", "rtp", rtp(trackVideo))
 	if audio != nil {
-		a = append(a, "-map", "1:a", "-c:a", "aac", "-ac", "1", "-ar", "48000", "-b:a", "64k",
+		a = append(a, "-map", "1:a", "-c:a", "aac", "-ac", fmt.Sprint(audioChannels),
+			"-ar", fmt.Sprint(audioRate), "-b:a", fmt.Sprintf("%dk", audioKbps),
 			"-muxdelay", "0", // send each audio frame at once instead of collecting them
 			"-payload_type", fmt.Sprint(payloadAudio), "-rtpflags", "skip_rtcp", "-f", "rtp", rtp(trackAudio))
 	}
@@ -163,7 +156,6 @@ func (c *Capture) ffmpeg(ctx context.Context, args []string) error {
 	defer cancel(nil)
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
-	cmd.WaitDelay = 2 * time.Second
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		return err
@@ -186,15 +178,11 @@ func (c *Capture) ffmpeg(ctx context.Context, args []string) error {
 			}
 		}
 	}()
-	logged := make(chan struct{})
-	go func() {
-		defer close(logged)
-		for s := bufio.NewScanner(stderr); s.Scan(); {
-			log.Printf("ffmpeg: %s", s.Text())
-		}
-		io.Copy(io.Discard, stderr)
-	}()
-	<-logged // Wait closes the pipe, so it must be drained first.
+	// Wait closes the pipe, so read it to the end first.
+	for s := bufio.NewScanner(stderr); s.Scan(); {
+		log.Printf("ffmpeg: %s", s.Text())
+	}
+	io.Copy(io.Discard, stderr)
 	err = cmd.Wait()
 	if cause := context.Cause(ctx); cause != nil {
 		return cause

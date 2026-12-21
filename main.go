@@ -29,6 +29,9 @@ type Config struct {
 	Iface    *net.Interface
 }
 
+// GOP is the number of frames from one keyframe to the next.
+func (c Config) GOP() int { return 2 * c.FPS }
+
 func main() {
 	log.SetFlags(log.Ltime)
 	var cfg Config
@@ -91,7 +94,7 @@ func main() {
 	go func() { capture.Run(ctx); close(done) }()
 
 	log.Printf("serving %q on %s (%s, MAC %s)", cfg.Name, cfg.IP, cfg.Iface.Name, cfg.Iface.HardwareAddr)
-	log.Printf("ONVIF: %s", onvif.url("/onvif/device_service"))
+	log.Printf("ONVIF: %s", onvif.url(devicePath))
 	log.Printf("RTSP:  %s", onvif.streamURL())
 
 	select {

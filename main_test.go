@@ -70,12 +70,12 @@ func TestFormats(t *testing.T) {
 		{"unsupported skipped", p + "Compressed: Unsupported :  Z16 : 640x480\n" + raw, 640, 480, Format{"yuyv422", false, 640, 480}},
 		{"size range", p + "Raw       :     yuyv422 :           YUYV 4:2:2 : {32-800, 2}x{32-600, 2}\n", 1280, 480, Format{"yuyv422", false, 800, 480}},
 	} {
-		got, ok := chooseFormat(parseFormats(tc.out, tc.w, tc.h), tc.w, tc.h)
-		if !ok || got != tc.want {
+		got := chooseFormat(parseFormats(tc.out, tc.w, tc.h), tc.w, tc.h)
+		if got != tc.want {
 			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
 		}
 	}
-	if _, ok := chooseFormat(parseFormats("/dev/video0: Permission denied", 1, 1), 1, 1); ok {
+	if len(parseFormats("/dev/video0: Permission denied", 1, 1)) != 0 {
 		t.Error("found a format in an error message")
 	}
 }
@@ -224,7 +224,7 @@ func rtpPacket(ts uint32, payload ...byte) []byte {
 
 func TestHubStartsAtKeyframe(t *testing.T) {
 	h := NewHub(1280, 720)
-	c := &client{tracks: [2]bool{true, true}, waiting: true, queue: make(chan packet, 10), close: func() {}}
+	c := &client{tracks: [2]bool{true, true}, queue: make(chan packet, 10), close: func() {}}
 	h.add(c)
 	h.Packet(trackVideo, rtpPacket(0, 0x61, 1))
 	h.Packet(trackAudio, rtpPacket(0, 1))
@@ -238,7 +238,7 @@ func TestHubStartsAtKeyframe(t *testing.T) {
 		t.Fatal("parameter sets not found")
 	}
 	sdp, err := h.sdp(net.IPv4(10, 0, 0, 5))
-	if err != nil || !strings.Contains(sdp, "profile-level-id=4D401F") {
+	if err != nil || !strings.Contains(sdp, "profile-level-id=4D401F") || strings.Contains(sdp, "%!") {
 		t.Errorf("%v %s", err, sdp)
 	}
 	var got []bool
@@ -250,10 +250,26 @@ func TestHubStartsAtKeyframe(t *testing.T) {
 	}
 }
 
+func TestSDPAudio(t *testing.T) {
+	h := NewHub(1280, 720)
+	h.Start(1280, 720, true)
+	h.Packet(trackVideo, rtpPacket(0, 24, 0, 4, 0x67, 77, 64, 31, 0, 2, 0x68, 1))
+	sdp, err := h.sdp(net.IPv4(10, 0, 0, 5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"a=rtpmap:97 MPEG4-GENERIC/48000/1\r\n", ";config=1188\r\n", "a=control:track0\r\n", "a=control:track1\r\n"} {
+		if !strings.Contains(sdp, want) {
+			t.Errorf("%q is missing from %s", want, sdp)
+		}
+	}
+}
+
 func TestSlowClientResumesAtKeyframe(t *testing.T) {
 	h := NewHub(1280, 720)
 	c := &client{tracks: [2]bool{true, false}, queue: make(chan packet, 1), close: func() {}}
 	h.add(c)
+	c.waiting = false // as after its first keyframe
 	h.Packet(trackVideo, rtpPacket(0, 0x61, 1))
 	h.Packet(trackVideo, rtpPacket(0, 0x61, 2))
 	if !c.waiting {

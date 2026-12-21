@@ -17,6 +17,12 @@ import (
 	"time"
 )
 
+const (
+	devicePath   = "/onvif/device_service"
+	mediaPath    = "/onvif/media_service"
+	snapshotPath = "/snapshot.jpg"
+)
+
 // ONVIF answers discovery and the device and media service calls that
 // Protect needs to adopt a camera.
 type ONVIF struct {
@@ -74,7 +80,7 @@ func (o *ONVIF) ListenHTTP() error {
 
 func (o *ONVIF) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
-	case r.URL.Path == "/snapshot.jpg" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+	case r.URL.Path == snapshotPath && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		o.serveSnapshot(w, r)
 	case strings.HasPrefix(r.URL.Path, "/onvif/") && r.Method == http.MethodPost:
 		o.serveSOAP(w, r)
@@ -213,14 +219,14 @@ func (o *ONVIF) answer(call string) (body, prefix string) {
 		return fmt.Sprintf(`<tds:Capabilities><tt:Device><tt:XAddr>%s</tt:XAddr></tt:Device><tt:Media><tt:XAddr>%s</tt:XAddr>`+
 			`<tt:StreamingCapabilities><tt:RTPMulticast>false</tt:RTPMulticast><tt:RTP_TCP>true</tt:RTP_TCP>`+
 			`<tt:RTP_RTSP_TCP>true</tt:RTP_RTSP_TCP></tt:StreamingCapabilities></tt:Media></tds:Capabilities>`,
-			o.url("/onvif/device_service"), o.url("/onvif/media_service")), "tds"
+			o.url(devicePath), o.url(mediaPath)), "tds"
 	case "GetServices":
 		svc := func(ns, path string) string {
 			return `<tds:Service><tds:Namespace>` + ns + `</tds:Namespace><tds:XAddr>` + o.url(path) +
 				`</tds:XAddr><tds:Version><tt:Major>2</tt:Major><tt:Minor>5</tt:Minor></tds:Version></tds:Service>`
 		}
-		return svc("http://www.onvif.org/ver10/device/wsdl", "/onvif/device_service") +
-			svc("http://www.onvif.org/ver10/media/wsdl", "/onvif/media_service"), "tds"
+		return svc("http://www.onvif.org/ver10/device/wsdl", devicePath) +
+			svc("http://www.onvif.org/ver10/media/wsdl", mediaPath), "tds"
 	case "GetDeviceInformation":
 		serial := strings.ToUpper(strings.ReplaceAll(o.cfg.Iface.HardwareAddr.String(), ":", ""))
 		return `<tds:Manufacturer>unifi-usb</tds:Manufacturer><tds:Model>` + esc(o.cfg.Name) + `</tds:Model>` +
@@ -252,7 +258,7 @@ func (o *ONVIF) answer(call string) (body, prefix string) {
 		if !audio {
 			return "", "trt"
 		}
-		return `<trt:AudioSources token="audio"><tt:Channels>1</tt:Channels></trt:AudioSources>`, "trt"
+		return fmt.Sprintf(`<trt:AudioSources token="audio"><tt:Channels>%d</tt:Channels></trt:AudioSources>`, audioChannels), "trt"
 	case "GetVideoSourceConfigurations":
 		return videoSource("trt:Configurations", width, height), "trt"
 	case "GetVideoSourceConfiguration":
@@ -267,7 +273,7 @@ func (o *ONVIF) answer(call string) (body, prefix string) {
 			`<tt:GovLengthRange><tt:Min>%d</tt:Min><tt:Max>%[3]d</tt:Max></tt:GovLengthRange>`+
 			`<tt:FrameRateRange><tt:Min>%[4]d</tt:Min><tt:Max>%[4]d</tt:Max></tt:FrameRateRange>`+
 			`<tt:EncodingIntervalRange><tt:Min>1</tt:Min><tt:Max>1</tt:Max></tt:EncodingIntervalRange>`+
-			`<tt:H264ProfilesSupported>Main</tt:H264ProfilesSupported></tt:H264></trt:Options>`, width, height, 2*o.cfg.FPS, o.cfg.FPS), "trt"
+			`<tt:H264ProfilesSupported>Main</tt:H264ProfilesSupported></tt:H264></trt:Options>`, width, height, o.cfg.GOP(), o.cfg.FPS), "trt"
 	case "GetAudioSourceConfigurations":
 		if !audio {
 			return "", "trt"
@@ -281,7 +287,7 @@ func (o *ONVIF) answer(call string) (body, prefix string) {
 	case "GetStreamUri":
 		return uri(o.streamURL()), "trt"
 	case "GetSnapshotUri":
-		return uri(o.url("/snapshot.jpg")), "trt"
+		return uri(o.url(snapshotPath)), "trt"
 	}
 	return "", ""
 }
@@ -312,7 +318,7 @@ func (o *ONVIF) videoEncoder(tag string, w, h int) string {
 		`<tt:Resolution><tt:Width>%d</tt:Width><tt:Height>%d</tt:Height></tt:Resolution><tt:Quality>4</tt:Quality>`+
 		`<tt:RateControl><tt:FrameRateLimit>%d</tt:FrameRateLimit><tt:EncodingInterval>1</tt:EncodingInterval>`+
 		`<tt:BitrateLimit>%d</tt:BitrateLimit></tt:RateControl><tt:H264><tt:GovLength>%d</tt:GovLength>`+
-		`<tt:H264Profile>Main</tt:H264Profile></tt:H264>%s</%[1]s>`, tag, w, h, o.cfg.FPS, o.cfg.Bitrate, 2*o.cfg.FPS, noMulticast)
+		`<tt:H264Profile>Main</tt:H264Profile></tt:H264>%s</%[1]s>`, tag, w, h, o.cfg.FPS, o.cfg.Bitrate, o.cfg.GOP(), noMulticast)
 }
 
 func audioSource(tag string) string {
@@ -322,7 +328,7 @@ func audioSource(tag string) string {
 
 func audioEncoder(tag string) string {
 	return fmt.Sprintf(`<%s token="audio_encoder"><tt:Name>AAC</tt:Name><tt:UseCount>1</tt:UseCount><tt:Encoding>AAC</tt:Encoding>`+
-		`<tt:Bitrate>64</tt:Bitrate><tt:SampleRate>48</tt:SampleRate>%s</%[1]s>`, tag, noMulticast)
+		`<tt:Bitrate>%d</tt:Bitrate><tt:SampleRate>%d</tt:SampleRate>%s</%[1]s>`, tag, audioKbps, audioRate/1000, noMulticast)
 }
 
 func (o *ONVIF) scopes() []string {
@@ -374,6 +380,6 @@ func (o *ONVIF) probeMatch(msg []byte) string {
 		`<a:Action s:mustUnderstand="true">http://schemas.xmlsoap.org/ws/2005/04/discovery/ProbeMatches</a:Action></s:Header>` +
 		`<s:Body><d:ProbeMatches><d:ProbeMatch><a:EndpointReference><a:Address>urn:uuid:` + o.uuid + `</a:Address></a:EndpointReference>` +
 		`<d:Types>dn:NetworkVideoTransmitter</d:Types><d:Scopes>` + esc(strings.Join(o.scopes(), " ")) + `</d:Scopes>` +
-		`<d:XAddrs>` + o.url("/onvif/device_service") + `</d:XAddrs><d:MetadataVersion>1</d:MetadataVersion>` +
+		`<d:XAddrs>` + o.url(devicePath) + `</d:XAddrs><d:MetadataVersion>1</d:MetadataVersion>` +
 		`</d:ProbeMatch></d:ProbeMatches></s:Body></s:Envelope>`
 }

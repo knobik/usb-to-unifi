@@ -48,10 +48,7 @@ func usbParent(path string) string {
 // findCameras lists USB capture devices. sys is /sys except in tests.
 func findCameras(sys string) []Camera {
 	nodes, _ := filepath.Glob(filepath.Join(sys, "class/video4linux/video*"))
-	num := func(p string) int {
-		n, _ := strconv.Atoi(strings.TrimPrefix(filepath.Base(p), "video"))
-		return n
-	}
+	num := func(p string) int { return atoi(strings.TrimPrefix(filepath.Base(p), "video")) }
 	sort.Slice(nodes, func(i, j int) bool { return num(nodes[i]) < num(nodes[j]) })
 	var cams []Camera
 	for _, n := range nodes {
@@ -127,8 +124,8 @@ func atoi(s string) int { n, _ := strconv.Atoi(s); return n }
 
 // chooseFormat prefers MJPEG, because raw video at HD sizes rarely fits
 // through USB 2 at full speed, then raw, then other compressed formats.
-// Within a kind it takes the size closest to the wanted one.
-func chooseFormat(fs []Format, w, h int) (Format, bool) {
+// Within a kind it takes the size closest to the wanted one. fs must not be empty.
+func chooseFormat(fs []Format, w, h int) Format {
 	rank := func(f Format) int {
 		switch {
 		case f.Name == "mjpeg":
@@ -145,7 +142,7 @@ func chooseFormat(fs []Format, w, h int) (Format, bool) {
 			best = f
 		}
 	}
-	return best, len(fs) > 0
+	return best
 }
 
 func probeFormats(ctx context.Context, device string, w, h int) ([]Format, error) {
