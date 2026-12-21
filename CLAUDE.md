@@ -4,6 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Presents a USB webcam (and its microphone) as an ONVIF camera that UniFi Protect can adopt. Proof of concept: one camera, Linux only. Go standard library only; `ffmpeg` is the single runtime dependency.
 
+See `HANDOFF.md` for the current state, what is still untested, and the next step.
+
 ## Commands
 
 ```sh

@@ -63,3 +63,7 @@ If it does not work:
   that need extra setup, such as VAAPI, will not work yet.
 - No second low-quality stream, motion events, PTZ or two-way audio.
 - Video and audio are not encrypted on the network, as is usual for RTSP.
+
+## License
+
+MIT, see `LICENSE`. ffmpeg is a separate program with its own license.
